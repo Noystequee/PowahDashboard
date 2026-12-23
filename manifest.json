@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "files": {
+    "powah.lua": {
+      "size": 12793,
+      "adler32": 487996623
+    },
+    "install.lua": {
+      "size": 2880,
+      "adler32": 1823914975
+    }
+  }
+}
