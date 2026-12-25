@@ -1,7 +1,7 @@
 local root=""
 local f=io.open("powah.lua","rb")
-if f then f:close() else root="powah_project/" end
-local files,manifest={}, {version="1.0.0",files={}}
+if f then f:close() else root="powah_v11/" end
+local files,manifest={}, {version="1.1.0",files={}}
 for _,name in ipairs({"install.lua","powah.lua"}) do
   local h=assert(io.open(root..name,"rb"));local s=h:read("*a");h:close()
   assert(load(s,"@"..name));files[name]=s

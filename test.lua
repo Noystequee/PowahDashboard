@@ -1,7 +1,7 @@
 -- Simulation locale du reseau CC:Tweaked et des ecrans.
-local modes={"normal","compact","small"}
+local modes={"wide","medium","normal","compact","small"}
 local path="powah.lua"
-local f=io.open(path,"r");if f then f:close() else path="powah_project/powah.lua" end
+local f=io.open(path,"r");if f then f:close() else path="powah_v11/powah.lua" end
 local function simulate(mode)
   local colors={}
   for i,name in ipairs({"white","orange","magenta","lightBlue","yellow","lime","pink","gray","lightGray","cyan","purple","blue","brown","green","red","black"}) do colors[name]=2^(i-1) end
@@ -21,16 +21,22 @@ local function simulate(mode)
     t.setBackgroundColor=function() end
     t.getPaletteColor=function() return 0,0,0 end
     t.setPaletteColor=function() end
-    t.clear=function() rows={};for i=1,h do rows[i]=string.rep(" ",w) end;save[stage]=rows end
+    t.clear=function() rows={};for i=1,h do rows[i]=string.rep(" ",w) end end
     t.setCursorPos=function(a,b) assert(a>=1 and a<=w and b>=1 and b<=h,"out of bounds cursor");x,y=a,b end
     t.write=function(s)
       assert(x+#s-1<=w,"out of bounds text")
       rows[y]=rows[y]:sub(1,x-1)..s..rows[y]:sub(x+#s)
       x=x+#s
     end
+    t.blit=function(s,fg,bg)
+      assert(#s==w and #fg==w and #bg==w and x==1,"invalid row blit")
+      assert(fg:match("^[0-9a-f]+$") and bg:match("^[0-9a-f]+$"),"invalid color")
+      rows[y]=s
+      if y==h then local copy={};for i=1,h do copy[i]=rows[i] end;save[stage]=copy end
+    end
     return t
   end
-  local w,h=mode=="normal" and 57 or mode=="compact" and 29 or 17,mode=="normal" and 24 or mode=="compact" and 12 or 7
+  local w,h=mode=="wide" and 101 or mode=="medium" and 77 or mode=="normal" and 57 or mode=="compact" and 29 or 17,mode=="wide" and 40 or mode=="medium" and 35 or mode=="normal" and 24 or mode=="compact" and 12 or 7
   local mon=screen(w,h,snapshots)
   local pc=screen(51,19,pcSnapshots)
   local env=setmetatable({},{__index=_G})
@@ -60,18 +66,20 @@ local function simulate(mode)
       if stage==0 then
         local text=table.concat(snapshots[0],"\n")
         assert(text:find("480M"),text)
-        if mode=="normal" then assert(text:find("600M") and text:find("80.0%%") and text:find("6 CONNECTEES"),text) end
+        if mode=="normal" or mode=="medium" or mode=="wide" then assert(text:find("600M") and text:find("80.0%%") and text:find("6 CONNECTEES"),text) end
         stage=1;now=1
         cells["powah:energy_cell_0"].energy=81000000
         return "timer",timer
       elseif stage==1 then
         assert(table.concat(snapshots[1],"\n"):find("+1.00M"),table.concat(snapshots[1],"\n"))
+        if mode=="wide" then assert(table.concat(snapshots[1],"\n"):find("HISTORIQUE"),"graph absent") end
         stage=2;now=2
         cells["powah:energy_cell_6"]={energy=10000000,capacity=20000000}
         return "peripheral","powah:energy_cell_6"
       elseif stage==2 then
         local text=table.concat(snapshots[2],"\n")
         assert(text:find("491M") and text:find("%-%- FE/s"),text)
+        if mode=="wide" or mode=="medium" then assert(text:find("Cellule 6"),"new cell hidden on a large display") end
         stage=3;now=3
         cells["powah:energy_cell_1"]=nil
         return "peripheral_detach","powah:energy_cell_1"

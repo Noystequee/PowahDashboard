@@ -1,19 +1,22 @@
--- PowahDashboard | Noystequee | 1.0.0
+-- PowahDashboard | Noystequee | 1.1.0
 -- CC:Tweaked / CraftOS 1.9. Lecture seule, detection automatique des cellules.
-local VERSION="1.0.0"
+local VERSION="1.1.0"
 local INTERVAL=1
 local REFRESH_HISTORY=10
+local TREND_SECONDS=90
 local args={...}
 local preferred=args[1]
 local pc=term.current()
 local monitor,monitorName
 local palettes={}
 local page=1
+local pageCount=1
 local nextPageAt=0
 local cells,errors={},{}
 local total,capacity=0,0
 local signature=nil
 local samples={}
+local trend={}
 local rate=nil
 local dirty=true
 local saturated=false
@@ -22,12 +25,14 @@ local clock=function() return os.epoch("utc")/1000 end
 local C={
   bg=colors.black,panel=colors.gray,muted=colors.lightGray,
   text=colors.white,accent=colors.cyan,good=colors.lime,
-  warn=colors.orange,bad=colors.red,purple=colors.purple,track=colors.blue
+  warn=colors.orange,bad=colors.red,purple=colors.purple,track=colors.blue,
+  edge=colors.brown,subtle=colors.lightBlue,shadow=colors.magenta
 }
 local custom={
-  [C.bg]=0x0B1220,[C.panel]=0x18263A,[C.muted]=0x8498B1,
-  [C.text]=0xF0F6FF,[C.accent]=0x39D6E6,[C.good]=0x68E4A1,
-  [C.warn]=0xFFBD6E,[C.bad]=0xFF7181,[C.purple]=0xA69CF6,[C.track]=0x24364D
+  [C.bg]=0x090F19,[C.panel]=0x152334,[C.muted]=0x9AB0C6,
+  [C.text]=0xF1F7FE,[C.accent]=0x47D5EC,[C.good]=0x58DEB1,
+  [C.warn]=0xFFC26E,[C.bad]=0xFF7289,[C.purple]=0xAC9CF4,[C.track]=0x263B51,
+  [C.edge]=0x34506B,[C.subtle]=0x1B2F44,[C.shadow]=0x163D42
 }
 local function style(t)
   if palettes[t] or not t.isColor() or not t.getPaletteColor or not t.setPaletteColor then return end
@@ -132,7 +137,7 @@ local function scan(list)
   local now=clock()
   -- Pas de faux pic d'energie si une cellule arrive, disparait ou change de capacite.
   if dirty or signature~=newSig or #nextErrors>0 or #nextCells==0 or saturated then
-    samples={};rate=nil;signature=newSig;dirty=false
+    samples={};trend={};rate=nil;signature=newSig;dirty=false
   end
   if #nextErrors==0 and #nextCells>0 and not saturated then
     samples[#samples+1]={time=now,energy=sum}
@@ -140,6 +145,12 @@ local function scan(list)
     if #samples>=2 and now>samples[1].time then
       rate=(sum-samples[1].energy)/(now-samples[1].time)
     else rate=nil end
+  end
+  if #nextErrors==0 and #nextCells>0 and not saturated then
+    if #trend==0 or now-trend[#trend].time>=0.8 then
+      trend[#trend+1]={time=now,ratio=math.max(0,math.min(1,sum/max))}
+    end
+    while #trend>1 and (now-trend[1].time>TREND_SECONDS or #trend>100) do table.remove(trend,1) end
   end
   cells,errors,total,capacity=nextCells,nextErrors,sum,max
 end
@@ -168,45 +179,118 @@ end
 local function chargeColor(r)
   return r<0.15 and C.bad or r<0.4 and C.warn or C.good
 end
+-- Police pixel de 3 x 5 cellules. Les chiffres importants sont lisibles de loin.
+local font={
+ ["0"]={"111","101","101","101","111"},["1"]={"010","110","010","010","111"},
+ ["2"]={"111","001","111","100","111"},["3"]={"111","001","111","001","111"},
+ ["4"]={"101","101","111","001","001"},["5"]={"111","100","111","001","111"},
+ ["6"]={"111","100","111","101","111"},["7"]={"111","001","010","010","010"},
+ ["8"]={"111","101","111","101","111"},["9"]={"111","101","111","001","111"},
+ ["."]={"0","0","0","0","1"},["-"]={"000","000","111","000","000"},
+ ["+"]={"000","010","111","010","000"},
+ ["K"]={"101","101","110","101","101"},["M"]={"10001","11011","10101","10001","10001"},
+ ["G"]={"111","100","101","101","111"},["T"]={"111","010","010","010","010"},
+ ["P"]={"111","101","111","100","100"},["%"]={"1001","0010","0110","0100","1001"}
+}
+local hex="0123456789abcdef"
+local function blitCode(c)
+  local i=0
+  while c>1 do c=c/2;i=i+1 end
+  return hex:sub(i+1,i+1)
+end
 local function render(t,primary)
   local w,h=t.getSize()
   if w<7 or h<4 then return end
   local colored=t.isColor()
-  local bg,fg=C.bg,C.text
+  local buff={}
+  local fg,bg=blitCode(colors.white),blitCode(colors.black)
+  for y=1,h do
+    buff[y]={text={},fore={},back={}}
+    for x=1,w do buff[y].text[x]=" ";buff[y].fore[x]=fg;buff[y].back[x]=bg end
+  end
   local function line(x,y,width,value,color,back,align)
-    if y<1 or y>h or x>w or width<=0 then return end
-    x=math.max(1,x);width=math.min(width,w-x+1)
+    x,y,width=math.floor(x),math.floor(y),math.floor(width)
+    if y<1 or y>h or x>w or x<1 or width<=0 then return end
+    width=math.min(width,w-x+1)
     value=tostring(value or "")
     if #value>width then value=width>=3 and value:sub(1,width-2)..".." or value:sub(1,width) end
     local pad=width-#value
     if align=="right" then value=string.rep(" ",pad)..value
-    elseif align=="center" then local left=math.floor(pad/2);value=string.rep(" ",left)..value..string.rep(" ",pad-left)
+    elseif align=="center" then local l=math.floor(pad/2);value=string.rep(" ",l)..value..string.rep(" ",pad-l)
     else value=value..string.rep(" ",pad) end
-    t.setCursorPos(x,y)
-    t.setBackgroundColor(colored and (back or bg) or colors.black)
-    t.setTextColor(colored and (color or fg) or colors.white)
-    t.write(value)
+    local fc=colored and blitCode(color or C.text) or fg
+    local bc=colored and blitCode(back or C.bg) or bg
+    local r=buff[y]
+    for j=0,width-1 do r.text[x+j]=value:sub(j+1,j+1);r.fore[x+j]=fc;r.back[x+j]=bc end
   end
-  local function fill(y,x,n,ratio,color)
-    if n<1 then return end
-    local used=math.floor(n*ratio+0.5)
-    if colored then
-      line(x,y,used,"",color,color)
-      line(x+used,y,n-used,"",C.track,C.track)
-    else line(x,y,n,string.rep("#",used)..string.rep("-",n-used)) end
+  local function rect(x,y,cw,ch,back)
+    for yy=y,y+ch-1 do line(x,yy,cw,"",C.text,back) end
   end
   local function row(y,v,color,back,align) line(1,y,w,v,color,back,align) end
-  local ratio=percent(total,capacity)
-  t.setBackgroundColor(colored and C.bg or colors.black);t.setTextColor(colors.white);t.clear()
-  local title=w>=30 and " POWAH / ENERGIE" or " POWAH"
-  row(1,title,C.accent,C.panel)
-  if w>=22 then line(w-#VERSION-1,1,#VERSION+2,VERSION,C.muted,C.panel,"right") end
+  local function bar(x,y,cw,ch,ratio,color,back)
+    if cw<1 or ch<1 then return end
+    local used=math.floor(cw*ratio+0.5)
+    for yy=y,y+ch-1 do
+      if colored then
+        line(x,yy,used,"",color,color)
+        line(x+used,yy,cw-used,"",back or C.track,back or C.track)
+      else line(x,yy,cw,string.rep("#",used)..string.rep("-",cw-used)) end
+    end
+  end
+  local function fontWidth(value,scale)
+    local n=0
+    for i=1,#value do local g=font[value:sub(i,i):upper()];if not g then return math.huge end;n=n+(#g[1]+1)*scale end
+    return n-scale
+  end
+  local function big(x,y,cw,value,color,back)
+    if not colored then return false end
+    local scale=fontWidth(value,2)<=cw and cw>=32 and 2 or 1
+    if fontWidth(value,scale)>cw then return false end
+    local start=x
+    for i=1,#value do
+      local g=font[value:sub(i,i):upper()]
+      for yy=1,5 do
+        for xx=1,#g[yy] do
+          if g[yy]:sub(xx,xx)=="1" then line(start+(xx-1)*scale,y+yy-1,scale,"",color,color) end
+        end
+      end
+      start=start+(#g[1]+1)*scale
+    end
+    return true
+  end
+  local function flush()
+    if t.blit then
+      for y=1,h do local r=buff[y];t.setCursorPos(1,y);t.blit(table.concat(r.text),table.concat(r.fore),table.concat(r.back)) end
+    else
+      -- Compatibilite avec les terminaux n'offrant pas blit.
+      for y=1,h do
+        local r=buff[y];local x=1
+        while x<=w do
+          local j=x
+          while j<w and r.fore[j+1]==r.fore[x] and r.back[j+1]==r.back[x] do j=j+1 end
+          t.setCursorPos(x,y)
+          t.setTextColor(2^(tonumber(r.fore[x],16)));t.setBackgroundColor(2^(tonumber(r.back[x],16)))
+          t.write(table.concat(r.text,"",x,j));x=j+1
+        end
+      end
+    end
+  end
   local count=#cells+#errors
+  local ratio=percent(total,capacity)
+  local status=#errors>0 and "PARTIEL" or saturated and "LIMITE API" or #cells>0 and "EN LIGNE" or "HORS LIGNE"
+  local statusColor=#errors>0 and C.warn or saturated and C.warn or #cells>0 and C.good or C.bad
+  row(1," POWAH  /  ENERGIE",C.accent,C.panel)
+  if w>=46 then
+    line(w-#VERSION-1,1,#VERSION+2,VERSION,C.muted,C.panel,"right")
+    local info=#cells.."/"..count.."  "..status
+    line(w-#VERSION-#info-4,1,#info+1,info,statusColor,C.panel,"right")
+  elseif w>=23 then line(w-#VERSION-1,1,#VERSION+2,VERSION,C.muted,C.panel,"right") end
   if #cells==0 then
-    row(math.max(2,math.floor(h/2)-1),count>0 and "CELLULES INACCESSIBLES" or "AUCUNE CELLULE DETECTEE",C.warn,nil,"center")
-    row(math.max(3,math.floor(h/2)),count>0 and "Verifier API et connexion" or "Activer les modems cables",C.muted,nil,"center")
+    row(math.max(2,math.floor(h/2)-1),count>0 and "CELLULES INACCESSIBLES" or "AUCUNE CELLULE DETECTEE",C.warn,C.bg,"center")
+    row(math.max(3,math.floor(h/2)),count>0 and "Verifier API et connexion" or "Activer les modems cables",C.muted,C.bg,"center")
     row(h," Detection automatique...",C.accent,C.panel)
-    return
+    if primary then pageCount=1;page=1 end
+    flush();return
   end
   local current=compact(total).." FE";local maximum=compact(capacity).." FE"
   local rateText=rate and ((rate>0 and "+" or "")..compact(rate).." FE/s") or "-- FE/s"
@@ -218,59 +302,171 @@ local function render(t,primary)
     elseif rate and rate<0 then etaLabel,eta="VIDE DANS",timeText(total/-rate)
     elseif rate then etaLabel,eta="STOCKAGE","Stable" end
   end
-  if h<11 or w<24 then
-    row(2,current,C.text,nil,"center")
-    if h>=5 then row(3,pct(ratio).." / "..maximum,chargeColor(ratio),nil,"center") end
-    if h>=6 then fill(4,2,w-2,ratio,chargeColor(ratio)) end
-    if h>=7 then row(5,rateText,rateColor,nil,"center") end
-    if h>=8 then row(6,etaLabel.." "..eta,C.muted,nil,"center") end
-    row(h,#cells.."/"..count.." cellules"..(#errors>0 and " !" or saturated and " API?" or " OK"),#errors>0 and C.warn or C.accent,C.panel,"center")
-    return
-  end
-  local half=math.floor(w/2)
-  row(3," ENERGIE STOCKEE",C.muted)
-  line(2,4,math.max(1,w-10),current,C.text)
-  line(math.max(1,w-8),4,8,pct(ratio),chargeColor(ratio),nil,"right")
-  row(5," Capacite : "..maximum,C.muted)
-  fill(6,2,w-2,ratio,chargeColor(ratio))
-  line(2,8,half-2,"SOLDE NET",C.muted)
-  line(half+1,8,w-half-1,etaLabel,C.muted)
-  line(2,9,half-2,rateText,rateColor)
-  line(half+1,9,w-half-1,eta,C.text)
-  row(11," CELLULES / "..#cells.." CONNECTEES",C.accent,C.panel)
-  if h>=14 then
-    local available=math.max(1,h-13)
-    local pages=math.max(1,math.ceil(#cells/available))
-    local currentPage=math.min(page,pages)
-    if primary and pages>1 and clock()>=nextPageAt then
-      currentPage=page%pages+1;page=currentPage;nextPageAt=clock()+8
-    end
-    for i=1,available do
-      local cell=cells[(currentPage-1)*available+i]
-      if not cell then break end
-      local y=11+i;local r=percent(cell.energy,cell.capacity)
-      local back=i%2==1 and C.panel or C.bg
-      row(y,"",C.text,back)
-      local labelWidth=math.min(13,math.floor(w*0.32))
-      line(2,y,labelWidth,cell.label,C.text,back)
-      if w>=45 then
-        local valueWidth=20
-        local barW=w-labelWidth-valueWidth-4
-        fill(y,labelWidth+3,barW,r,chargeColor(r))
-        line(w-valueWidth,y,valueWidth,compact(cell.energy).."/"..compact(cell.capacity).." "..pct(r),C.text,back,"right")
-      else
-        local infoWidth=w-labelWidth-2
-        line(labelWidth+2,y,infoWidth,compact(cell.energy).." / "..compact(cell.capacity).." "..pct(r),chargeColor(r),back,"right")
-      end
-    end
-    if pages>1 then row(h-1," Page "..currentPage.."/"..pages.."  |  Toucher: suivante",C.muted,nil,"center") end
-  end
   local footer
   if #errors>0 then footer=" PARTIEL : "..#errors.." cellule(s) inaccessible(s)"
   elseif saturated then footer=" ATTENTION : limite API possible"
   elseif rate then footer=" AUTO / "..#cells.." cellules / Actualise 1s"
   else footer=" AUTO / "..#cells.." cellules / Mesure en cours" end
-  row(h,footer,(#errors>0 or saturated) and C.warn or C.accent,C.panel)
+  local footerColor=(#errors>0 or saturated) and C.warn or C.accent
+  local function pages(available)
+    local n=math.max(1,math.ceil(#cells/math.max(1,available)))
+    if primary then
+      pageCount=n
+      if page>n then page=1 end
+      if n>1 and clock()>=nextPageAt then page=page%n+1;nextPageAt=clock()+10 end
+    end
+    return (page-1)%n+1,n
+  end
+  if h<17 or w<43 then
+    row(3,current,C.text,C.bg,"center")
+    row(4,pct(ratio).." / "..maximum,chargeColor(ratio),C.bg,"center")
+    if h>=6 then bar(2,5,w-2,1,ratio,chargeColor(ratio)) end
+    if h>=7 then row(6,rateText,rateColor,C.bg,"center") end
+    if h>=9 then row(7,etaLabel.." "..eta,C.muted,C.bg,"center") end
+    if h>=12 then
+      row(9," CELLULES  /  "..#cells,C.accent,C.panel)
+      local avail=h-10;local pg,pgs=pages(avail)
+      for i=1,avail do
+        local cell=cells[(pg-1)*avail+i]
+        if cell then
+          local back=i%2==1 and C.panel or C.bg
+          row(9+i,"",C.text,back)
+          line(2,9+i,math.floor(w/2)-1,cell.label,C.text,back)
+          line(math.floor(w/2)+1,9+i,w-math.floor(w/2),pct(percent(cell.energy,cell.capacity)),chargeColor(percent(cell.energy,cell.capacity)),back,"right")
+        end
+      end
+    elseif primary then pageCount=1 end
+    row(h,h<10 and (#cells.."/"..count.." cellules"..(#errors>0 and " !" or saturated and " API?" or " OK")) or footer,footerColor,C.panel,h<10 and "center" or nil)
+    flush();return
+  end
+
+  -- Vue principale : une grande reserve, deux cartes KPI et une grille de batteries.
+  local margin=2;local W=w-2*margin+2
+  local left=math.floor((W-1)*0.58)
+  local right=W-left-1
+  local x1=margin;local x2=x1+left+1
+  local heroY=3
+  local heroH=h>=32 and 12 or h>=24 and 10 or 7
+  rect(x1,heroY,left,heroH,C.panel)
+  line(x1+1,heroY+1,left-2,"ENERGIE STOCKEE",C.accent,C.panel)
+  local heroBottom=heroY+heroH-1
+  local reserveColor=chargeColor(ratio)
+  if heroH>=11 then
+    local num=compact(total)
+    local artY=heroY+2
+    if not big(x1+2,artY,left-4,num,C.text,C.panel) then
+      line(x1+2,artY+1,left-4,current,C.text,C.panel)
+    end
+    line(x1+1,heroBottom-3,left-2,current.." / "..maximum,C.muted,C.panel)
+    line(x1+1,heroBottom-2,left-10,"CHARGE",C.muted,C.panel)
+    line(x1+left-9,heroBottom-2,8,pct(ratio),reserveColor,C.panel,"right")
+    bar(x1+1,heroBottom-1,left-2,2,ratio,reserveColor)
+  else
+    line(x1+1,heroY+2,left-2,current,C.text,C.panel)
+    line(x1+1,heroY+3,left-2,"sur "..maximum,C.muted,C.panel)
+    line(x1+1,heroBottom-2,left-2,pct(ratio),reserveColor,C.panel,"right")
+    bar(x1+1,heroBottom-1,left-2,2,ratio,reserveColor)
+  end
+
+  local aH=math.floor((heroH-1)/2)
+  local bY=heroY+aH+1;local bH=heroH-aH-1
+  rect(x2,heroY,right,aH,C.panel)
+  line(x2+1,heroY,right-2,"SOLDE NET",C.muted,C.panel)
+  line(x2+1,heroY+math.max(1,math.floor(aH/2)),right-2,rateText,rateColor,C.panel)
+  if aH>=5 then line(x2+1,heroY+aH-1,right-2,rate and (rate>0 and "Recharge" or rate<0 and "Decharge" or "Stable") or "Mesure en cours",C.muted,C.panel) end
+  rect(x2,bY,right,bH,C.panel)
+  line(x2+1,bY,right-2,etaLabel,C.muted,C.panel)
+  line(x2+1,bY+math.max(1,math.floor(bH/2)),right-2,eta,C.text,C.panel)
+  if bH>=5 then line(x2+1,bY+bH-1,right-2,"Estimation au rythme actuel",C.muted,C.panel) end
+  local after=heroBottom+2
+
+  -- Historique reel du taux de charge, echelle locale explicite.
+  -- Sur petit ecran, garder la priorite aux cellules.
+  local cols=w>=88 and 4 or w>=64 and 3 or 2
+  local graphH=h>=36 and 8 or h>=29 and 6 or 0
+  local requiredRows=math.ceil(#cells/cols)
+  local availableWithoutGraph=h-after-2
+  if requiredRows<=3 and availableWithoutGraph>=requiredRows*5-1 then
+    graphH=math.min(graphH,availableWithoutGraph-(requiredRows*5-1)-1)
+  end
+  if graphH<5 then graphH=0 end
+  if graphH>0 then
+    rect(x1,after,W,graphH,C.panel)
+    line(x1+1,after,W-2,"HISTORIQUE   /   90 s",C.accent,C.panel)
+    local gx=x1+9;local gw=W-11
+    local gy=after+2;local gh=graphH-3
+    if #trend<2 then
+      line(gx,gy+math.floor(gh/2),gw,"Collecte des donnees...",C.muted,C.panel,"center")
+    else
+      local low,high=1,0
+      for _,sample in ipairs(trend) do low=math.min(low,sample.ratio);high=math.max(high,sample.ratio) end
+      local lo=math.max(0,math.floor((low-0.01)*20)/20)
+      local hi=math.min(1,math.ceil((high+0.01)*20)/20)
+      if hi-lo<0.05 then if hi>=1 then lo=math.max(0,hi-0.05) else hi=math.min(1,lo+0.05) end end
+      line(x1+1,gy,7,pct(hi),C.muted,C.panel,"right")
+      line(x1+1,gy+gh-1,7,pct(lo),C.muted,C.panel,"right")
+      for j=0,gh-1 do line(gx,gy+j,gw,"",C.text,(j==0 or j==gh-1) and C.track or C.subtle) end
+      local lastTime=trend[#trend].time
+      local points={}
+      for _,s in ipairs(trend) do
+        local col=math.floor((1-math.min(1,math.max(0,(lastTime-s.time)/TREND_SECONDS)))*(gw-1)+0.5)
+        points[col]=math.max(0,math.min(gh-1,math.floor((hi-s.ratio)/(hi-lo)*(gh-1)+0.5)))
+      end
+      local prevX,prevY
+      for j=0,gw-1 do
+        if points[j]~=nil then
+          local py=points[j]
+          if prevX then
+            for xx=prevX,j do
+              local yy=j==prevX and py or math.floor(prevY+(py-prevY)*(xx-prevX)/(j-prevX)+0.5)
+              line(gx+xx,gy+yy,1,"",C.accent,C.accent)
+            end
+          else line(gx+j,gy+py,1,"",C.accent,C.accent) end
+          prevX,prevY=j,py
+        end
+      end
+      line(gx,after+graphH-1,gw,"-90 s",C.muted,C.panel)
+      line(gx+gw-10,after+graphH-1,10,"Maintenant",C.muted,C.panel,"right")
+    end
+    after=after+graphH+1
+  end
+
+  local gridY=after+1
+  local gridH=h-gridY-1
+  local maxRows=math.max(1,math.floor((gridH+1)/5))
+  local wanted=math.ceil(#cells/cols)
+  local nr=math.min(maxRows,wanted)
+  local cardH=math.max(3,math.floor((gridH-(nr-1))/nr))
+  local pg,pgs=pages(cols*nr)
+  line(x1,after,W,"CELLULES   /   "..#cells.." CONNECTEES",C.accent,C.bg)
+  if pgs>1 then
+    local paging="Page "..pg.."/"..pgs.."  N / Toucher"
+    line(x1+W-math.min(#paging,W),after,math.min(#paging,W),paging,C.muted,C.bg,"right")
+  end
+  local base=math.floor((W-cols+1)/cols)
+  local extra=(W-cols+1)%cols
+  for index=1,cols*nr do
+    local cell=cells[(pg-1)*cols*nr+index]
+    if not cell then break end
+    local col=(index-1)%cols;local rr=math.floor((index-1)/cols)
+    local cw=base+(col<extra and 1 or 0)
+    local x=x1+col*(base+1)+math.min(col,extra)
+    local y=gridY+rr*(cardH+1)
+    local r=percent(cell.energy,cell.capacity);local cc=chargeColor(r)
+    rect(x,y,cw,cardH,C.panel)
+    line(x,y,1,"",cc,cc)
+    line(x+2,y,cw-3,cell.label,C.text,C.panel)
+    if cardH>=5 then
+      line(x+1,y+1,cw-2,compact(cell.energy).." / "..compact(cell.capacity).." FE",C.muted,C.panel)
+      line(x+1,y+2,cw-2,pct(r),cc,C.panel,"right")
+      bar(x+1,y+cardH-2,cw-2,2,r,cc)
+    else
+      line(x+1,y+1,cw-2,pct(r).."  "..compact(cell.energy).."/"..compact(cell.capacity),cc,C.panel)
+      bar(x+1,y+cardH-1,cw-2,1,r,cc)
+    end
+  end
+  row(h,footer,footerColor,C.panel)
+  flush()
 end
 
 local function refresh()
@@ -285,8 +481,8 @@ local function refresh()
 end
 local function run()
   pcall(style,pc)
+  nextPageAt=clock()+10
   refresh()
-  nextPageAt=clock()+8
   local timer=os.startTimer(INTERVAL)
   while true do
     local event,a=os.pullEvent()
@@ -302,11 +498,7 @@ local function run()
     elseif event=="monitor_resize" or event=="term_resize" then
       refresh()
     elseif (event=="monitor_touch" and a==monitorName) or (event=="char" and a=="n") then
-      page=page+1;nextPageAt=clock()+8
-      -- Borner la page selon l'ecran actif.
-      local t=monitor or pc
-      local _,h=t.getSize();local available=math.max(1,h-13)
-      if page>math.max(1,math.ceil(#cells/available)) then page=1 end
+      page=page%math.max(1,pageCount)+1;nextPageAt=clock()+10
       refresh()
     end
   end
