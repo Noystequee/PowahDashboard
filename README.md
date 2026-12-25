@@ -1,8 +1,12 @@
 # PowahDashboard
 
-**Noystequee — 1.1.0**
+**Noystequee — 2.0.0**
 
 Tableau de bord énergétique en français pour Powah! et CC:Tweaked (CraftOS 1.9). Ce projet est indépendant de ComputerCraftMiners.
+
+![Aperçu de la centrale énergétique](docs/apercu.png)
+
+*Aperçu simulé du rendu CC:Tweaked (96 × 39 caractères, données d'exemple). Les glyphes texte du simulateur sont approximatifs.*
 
 ## Installation
 
@@ -27,7 +31,11 @@ Pour afficher sur un moniteur spécifique, lancer `powah <nom_du_moniteur>`.
 
 ## Fonctionnement
 
-La version 1.1.0 propose un tableau de bord sombre, des chiffres de réserve en grand format sur les grands écrans, des cartes de cellules avec jauges individuelles et un historique de charge sur les 90 dernières secondes. La disposition s’adapte à la taille du moniteur ; sur les petits écrans, la priorité est donnée aux informations essentielles.
+La version 2.0.0 utilise **Pixelbox Lite** et des composants graphiques dédiés : résolution graphique de 2 × 3 sous-pixels par caractère, cadran circulaire, chiffres dessinés, historique avec aire et courbe, cartes de batteries et palette de charge réactive. L'interface graphique est activée sur les moniteurs couleur d'au moins 64 × 26 caractères ; le mode texte adaptatif reste disponible sur les écrans plus petits. La galerie verticale des batteries s'affiche lorsqu'il y a assez de place ; sinon les cellules passent en cartes horizontales et en pages.
+
+![Aperçu à pleine charge](docs/apercu-plein.png)
+
+L'installation et les mises à jour restent autonomes : la bibliothèque et les composants sont intégrés à `powah.lua`. Il suffit d'arrêter le programme (Ctrl+T) puis de lancer `powah-update`, y compris depuis la version 1.x. Aucun mod ni téléchargement supplémentaire n'est nécessaire pour le rendu.
 
 
 - Détection dynamique de toutes les Energy Cells Powah, même après ajout, remplacement ou retrait, sans redémarrage.
@@ -46,6 +54,15 @@ Le débit affiché est une **variation nette estimée**, pas une mesure séparé
 
 ## Test
 
-Le script `test.lua` simule un réseau de six cellules, l'ajout d'une septième, la suppression, le remplacement, une erreur périphérique et le retrait du moniteur, sur plusieurs tailles d'écran. Le script `test-install.lua` vérifie également l’installation, la mise à jour et la restauration en cas d’erreur.
+Le script `test.lua` simule un réseau de six cellules, l'ajout d'une septième, la suppression, le remplacement, une erreur périphérique et le retrait du moniteur, sur sept tailles d'écran, et vérifie que le rendu graphique est utilisé sur les moniteurs compatibles. `test-ui.lua` teste le toucher, la pagination et le passage de 13 à 7 puis 0 cellules. Le script `test-install.lua` vérifie également l’installation, la mise à jour et la restauration en cas d’erreur.
+
+## Sources et bibliothèque
+
+- `src/core.lua` : lecture, découverte et mode texte.
+- `src/graphics.lua` : primitives, sous-pixels et typographie.
+- `src/dashboard.lua` : disposition et composants graphiques.
+- `vendor/pixelbox_lite.lua` : [Pixelbox Lite](https://github.com/9551-Dev/pixelbox_lite/tree/82098c8dca939b7689f119d0a577c311d4a09281), de 9551, version figée sous licence MIT (voir `vendor/PIXELBOX-LICENSE.txt`).
+- `python build.py` assemble le programme autonome et recalcule le manifeste. Aucun besoin d'exécuter cette commande dans Minecraft.
+- `preview.lua` et `preview.py` permettent de générer un aperçu hors du jeu (Lua 5.3 et Python/Pillow).
 
 Projet de Noystequee.

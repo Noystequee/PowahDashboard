@@ -1,7 +1,7 @@
 -- Simulation locale du reseau CC:Tweaked et des ecrans.
-local modes={"wide","medium","normal","compact","small"}
+local modes={"wide","actual","medium","minimum","normal","compact","small"}
 local path="powah.lua"
-local f=io.open(path,"r");if f then f:close() else path="powah_v11/powah.lua" end
+local f=io.open(path,"r");if f then f:close() else path="powah_v20/powah.lua" end
 local function simulate(mode)
   local colors={}
   for i,name in ipairs({"white","orange","magenta","lightBlue","yellow","lime","pink","gray","lightGray","cyan","purple","blue","brown","green","red","black"}) do colors[name]=2^(i-1) end
@@ -36,7 +36,7 @@ local function simulate(mode)
     end
     return t
   end
-  local w,h=mode=="wide" and 101 or mode=="medium" and 77 or mode=="normal" and 57 or mode=="compact" and 29 or 17,mode=="wide" and 40 or mode=="medium" and 35 or mode=="normal" and 24 or mode=="compact" and 12 or 7
+  local w,h=mode=="actual" and 96 or mode=="minimum" and 64 or mode=="wide" and 101 or mode=="medium" and 77 or mode=="normal" and 57 or mode=="compact" and 29 or 17,mode=="actual" and 39 or mode=="minimum" and 26 or mode=="wide" and 40 or mode=="medium" and 35 or mode=="normal" and 24 or mode=="compact" and 12 or 7
   local mon=screen(w,h,snapshots)
   local pc=screen(51,19,pcSnapshots)
   local env=setmetatable({},{__index=_G})
@@ -66,7 +66,11 @@ local function simulate(mode)
       if stage==0 then
         local text=table.concat(snapshots[0],"\n")
         assert(text:find("480M"),text)
-        if mode=="normal" or mode=="medium" or mode=="wide" then assert(text:find("600M") and text:find("80.0%%") and text:find("6 CONNECTEES"),text) end
+        if mode=="normal" or mode=="medium" or mode=="wide" or mode=="actual" or mode=="minimum" then assert(text:find("600M") and text:find("80.0%%") and text:find("6 CONNECTEES"),text) end
+        if mode=="actual" or mode=="wide" or mode=="medium" or mode=="minimum" then
+          assert(text:find("[\128-\159]"),"Pixelbox absent")
+          assert(text:find("RESERVE TOTALE"),"rendu graphique de secours")
+        end
         stage=1;now=1
         cells["powah:energy_cell_0"].energy=81000000
         return "timer",timer
@@ -79,7 +83,7 @@ local function simulate(mode)
       elseif stage==2 then
         local text=table.concat(snapshots[2],"\n")
         assert(text:find("491M") and text:find("%-%- FE/s"),text)
-        if mode=="wide" or mode=="medium" then assert(text:find("Cellule 6"),"new cell hidden on a large display") end
+        if mode=="wide" or mode=="actual" or mode=="medium" then assert(text:find("Cellule 6"),"new cell hidden on a large display") end
         stage=3;now=3
         cells["powah:energy_cell_1"]=nil
         return "peripheral_detach","powah:energy_cell_1"
